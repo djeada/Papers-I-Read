@@ -9,6 +9,7 @@ Welcome to **Papers-I-Read**, a personal repository for tracking, summarizing, a
 
 - `guides/` — General guides and meta-documents (how to read papers, writing research papers, math explained, etc.)
 - `notes/` — Paper-specific notes and example/mock papers
+- `code/` — Small runnable reconstructions of ideas from papers (standard library only, linked from the note)
 - `README.md` and `LICENSE` — Top-level documentation and license
 
 ## 🚀 Getting Started
