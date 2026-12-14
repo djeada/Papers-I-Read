@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Classifying news with gzip</title>
+<style>
+  :root {
+    color-scheme: light;
+    --surface: #ffffff;
+    --page: #f9f9f9;
+    --ink: #191919;
+    --ink2: #666666;
+    --grid: #e7e7e7;
+    --axis: #c2c2c2;
+    --accent: #257de0;
+    --muted: #8c8c8c;
+    --good: #006c10;
+    --bad: #dc3c3d;
+    --border: rgba(11, 11, 11, 0.10);
+    --wash: rgba(11, 11, 11, 0.04);
+    --heat-lo: #cce3fd;
+    --heat-hi: #0e3d7e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) {
+      color-scheme: dark;
+      --surface: #191919;
+      --page: #0b0b0b;
+      --ink: #efefef;
+      --ink2: #9c9c9c;
+      --grid: #303030;
+      --axis: #474747;
+      --accent: #338ced;
+      --muted: #6b6b6b;
+      --good: #53c556;
+      --bad: #dc3c3d;
+      --border: rgba(255, 255, 255, 0.10);
+      --wash: rgba(255, 255, 255, 0.05);
+      --heat-lo: #1f2a36;
+      --heat-hi: #338ced;
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface: #191919;
+    --page: #0b0b0b;
+    --ink: #efefef;
+    --ink2: #9c9c9c;
+    --grid: #303030;
+    --axis: #474747;
+    --accent: #338ced;
+    --muted: #6b6b6b;
+    --good: #53c556;
+    --bad: #dc3c3d;
+    --border: rgba(255, 255, 255, 0.10);
+    --wash: rgba(255, 255, 255, 0.05);
+    --heat-lo: #1f2a36;
+    --heat-hi: #338ced;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--page);
+    color: var(--ink);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  header, main, footer { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header { padding-top: 40px; display: flex; gap: 24px; align-items: flex-start; justify-content: space-between; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 8px; font-weight: 650; }
+  h2 { font-size: 20px; margin: 0 0 4px; font-weight: 650; }
+  h3 { font-size: 15px; margin: 0 0 8px; font-weight: 650; }
+  p { margin: 0 0 12px; }
+  .sub { color: var(--ink2); max-width: 760px; }
+  .sub a, .note a { color: inherit; }
+  section { margin-top: 48px; }
+  .lede { color: var(--ink2); margin-bottom: 16px; max-width: 760px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 20px; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+  .note { color: var(--ink2); font-size: 13px; }
+  code, .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
+  button, select, input[type="search"] {
+    font: inherit; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--border); border-radius: 6px; padding: 5px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--wash); }
+  button:disabled { color: var(--muted); cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* stat tiles */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 32px; }
+  .tile { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 20px; }
+  .tile .label { color: var(--ink2); font-size: 13px; }
+  .tile .value { font-size: 28px; font-weight: 650; line-height: 1.25; margin: 2px 0; }
+  .tile .value.small { font-size: 22px; line-height: 1.5; }
+  .tile .hint { color: var(--ink2); font-size: 13px; }
+
+  /* tables */
+  table.t { border-collapse: collapse; width: 100%; }
+  table.t th { text-align: left; font-weight: 600; color: var(--ink2); font-size: 12px; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+  table.t td { padding: 7px 10px 7px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  table.t .num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 14px; }
+  table.t th.num { text-align: right; padding-right: 14px; }
+  table.t tr:last-child td { border-bottom: none; }
+  table.t td.hl, table.t td.hl-name { font-weight: 650; }
+
+  /* bar charts */
+  .chart { position: relative; --lw: 190px; margin-top: 8px; }
+  .chart .grid { display: grid; grid-template-columns: var(--lw) 1fr; }
+  @media (max-width: 560px) { .chart { --lw: 120px; } }
+  .chart .rlabel { display: flex; align-items: center; height: 38px; padding-right: 12px; font-size: 14px; }
+  .chart .rlabel.hl { font-weight: 650; }
+  .chart .track { position: relative; height: 38px;
+    background: repeating-linear-gradient(to right, var(--grid) 0 1px, transparent 1px 25%); border-right: 1px solid var(--grid); }
+  .chart .bar { position: absolute; left: 0; top: 10px; height: 18px; background: var(--muted); border-radius: 0 4px 4px 0; }
+  .chart .bar.hl { background: var(--accent); }
+  .chart .whisker { position: absolute; top: 18px; height: 1.5px; background: var(--ink2); }
+  .chart .cap { position: absolute; top: 14px; height: 10px; width: 1.5px; background: var(--ink2); }
+  .chart .val { position: absolute; top: 0; height: 38px; display: flex; align-items: center; margin-left: 10px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .chart .track:hover, .chart .track:focus-visible { background-color: var(--wash); }
+  .chart .ref { position: absolute; left: var(--lw); right: 0; top: 0; bottom: 0; pointer-events: none; }
+  .chart .ref i { position: absolute; top: 20px; bottom: 22px; border-left: 1.5px dashed var(--ink2); }
+  .chart .ref b { position: absolute; top: 0; margin-left: 6px; font-weight: 400; font-size: 12px; color: var(--ink2); white-space: nowrap; }
+  .chart .ticks { grid-column: 2; position: relative; height: 22px; }
+  .chart .ticks span { position: absolute; top: 4px; transform: translateX(-50%); font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+  .chart .ticks span:first-child { transform: none; }
+  .chart .ticks span:last-child { transform: translateX(-100%); }
+  .chart .head { grid-column: 1 / -1; height: 20px; }
+
+  /* heat map */
+  table.heat { border-collapse: separate; border-spacing: 2px; width: 100%; table-layout: fixed; }
+  table.heat th { font-size: 12px; font-weight: 600; color: var(--ink2); padding: 4px 6px; text-align: center; overflow-wrap: anywhere; }
+  table.heat th.rowhead { text-align: right; padding-right: 10px; }
+  table.heat td { text-align: center; padding: 14px 4px; border-radius: 4px; font-variant-numeric: tabular-nums; font-weight: 600; }
+  table.heat td:hover, table.heat td:focus-visible { box-shadow: 0 0 0 2px var(--ink); }
+  table.heat caption { caption-side: bottom; color: var(--ink2); font-size: 12px; padding-top: 8px; text-align: left; }
+
+  /* explorer */
+  .filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 12px; }
+  .filters label { color: var(--ink2); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  table.items { width: 100%; border-collapse: collapse; }
+  table.items th { text-align: left; font-size: 12px; font-weight: 600; color: var(--ink2); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--axis); white-space: nowrap; }
+  table.items td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  table.items tr.item { cursor: pointer; }
+  table.items tr.item:hover td, table.items tr.item:focus-visible td { background: var(--wash); }
+  table.items td.txt { max-width: 440px; }
+  table.items td.idx { color: var(--ink2); font-variant-numeric: tabular-nums; }
+  table.items tr.detail td { background: var(--wash); padding: 14px 16px; }
+  .ok { color: var(--good); font-weight: 600; }
+  .miss { color: var(--bad); font-weight: 600; }
+  .truth { white-space: nowrap; }
+  .pager { display: flex; gap: 10px; align-items: center; margin-top: 12px; color: var(--ink2); font-size: 13px; }
+  .neigh { margin: 8px 0 0; padding: 0; list-style: none; }
+  .neigh li { padding: 3px 0; }
+  .neigh .d { display: inline-block; min-width: 52px; font-variant-numeric: tabular-nums; color: var(--ink2); }
+
+  /* tooltip */
+  #tip { position: fixed; z-index: 10; pointer-events: none; display: none; max-width: 320px;
+    background: var(--surface); color: var(--ink); border: 1px solid var(--axis); border-radius: 6px;
+    padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18); }
+  #tip strong { display: block; font-size: 15px; }
+  #tip span { display: block; color: var(--ink2); }
+
+  footer { padding-bottom: 64px; margin-top: 48px; }
+  ul.plain { margin: 0; padding-left: 20px; }
+  ul.plain li { margin: 4px 0; }
+  .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  @media (forced-colors: active) {
+    .chart .bar { background: Highlight; forced-color-adjust: none; }
+    table.heat td { border: 1px solid CanvasText; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Classifying news with gzip</h1>
+    <p class="sub">Compress two texts together: if they share a lot, they compress well, and the pair is "close".
+      Label a new text with its nearest training text &mdash; no training, no neural network. This report checks the
+      idea from <em>&ldquo;Low-Resource&rdquo; Text Classification: A Parameter-Free Classification Method with
+      Compressors</em> (Jiang et&nbsp;al., ACL Findings 2023) against the true labels and three other classifiers.</p>
+  </div>
+  <button id="theme" type="button" aria-label="Colour theme">Theme: auto</button>
+</header>
+
+<main>
+  <noscript><p class="card">This report draws its charts with JavaScript.</p></noscript>
+  <div class="tiles" id="tiles"></div>
+
+  <section id="input">
+    <h2>1 &middot; Input</h2>
+    <p class="lede" id="input-lede"></p>
+    <div class="cols">
+      <div class="card"><h3>Training and test texts</h3><div id="counts"></div></div>
+      <div class="card"><h3>First test texts</h3><div id="sample"></div></div>
+    </div>
+  </section>
+
+  <section id="method">
+    <h2>2 &middot; Applying gzip</h2>
+    <p class="lede">Normalized compression distance (NCD) between two texts, with <code>C</code> the gzip size in bytes
+      and <code>xy</code> the two texts joined by a space:</p>
+    <div class="card" id="worked"></div>
+  </section>
+
+  <section id="results">
+    <h2>3 &middot; Result against the true labels</h2>
+    <p class="lede" id="results-lede"></p>
+    <div class="card">
+      <h3>Accuracy</h3>
+      <div id="acc-chart"></div>
+      <p class="note">Bars show accuracy; the whisker is a 95% Wilson interval. The dashed line is what guessing would give.</p>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h3>Metrics (table view)</h3>
+      <div id="metrics"></div>
+      <p class="note">Macro averages weight the four classes equally. Precision: of the texts labelled X, how many are X.
+        Recall: of the texts that are X, how many were found.</p>
+    </div>
+    <div class="card" style="margin-top:16px">
+      <h3>Is gzip's gap to each model real?</h3>
+      <div id="paired"></div>
+      <p class="note">Accuracy difference on the same test texts, with a paired bootstrap 95% interval. If the interval
+        includes zero, this sample cannot tell the two apart.</p>
+    </div>
+  </section>
+
+  <section id="scoring">
+    <h2>4 &middot; The catch: how ties are scored</h2>
+    <p class="lede" id="scoring-lede"></p>
+    <div class="cols">
+      <div class="card"><h3>gzip + NCD</h3><div id="tie-gzip"></div></div>
+      <div class="card"><h3>Bag of words</h3><div id="tie-bow"></div></div>
+    </div>
+    <p class="note" style="margin-top:12px">The published code of the paper counts a tie as correct if either tied label is
+      the true one (its <code>calc_acc</code> defaults to <code>rand=False</code>). Ken Schutte (2023) and Juri Opitz
+      (2023) found that this scoring, not the compressor, accounts for much of the headline comparison on the paper's own
+      datasets. This report's main numbers use the nearest neighbour (the blue bars), which is a real single prediction.</p>
+  </section>
+
+  <section id="classes">
+    <h2>5 &middot; Per class: where it goes wrong</h2>
+    <p class="lede">Pick a model. Rows are the true class, columns what the model said.</p>
+    <div class="filters"><label>Model <select id="model-pick"></select></label></div>
+    <div class="cols">
+      <div class="card"><h3>Precision, recall, F1</h3><div id="perclass"></div></div>
+      <div class="card"><h3>Confusion matrix</h3><div id="heat"></div></div>
+    </div>
+  </section>
+
+  <section id="browse">
+    <h2>6 &middot; Browse every test text</h2>
+    <p class="lede">The text, the true class, and what each model said. Click a row for gzip's nearest training texts.</p>
+    <div class="card">
+      <div class="filters">
+        <label>Show
+          <select id="f-show">
+            <option value="all">all</option>
+            <option value="gzip-wrong">gzip wrong</option>
+            <option value="gzip-right">gzip right</option>
+            <option value="gzip-only-wrong">gzip wrong, another model right</option>
+            <option value="all-wrong">every model wrong</option>
+            <option value="ties">gzip's two neighbours disagree</option>
+          </select></label>
+        <label>True class <select id="f-class"></select></label>
+        <label>Search <input id="f-q" type="search" placeholder="word in the text"></label>
+        <span class="note" id="f-count"></span>
+      </div>
+      <div id="items"></div>
+      <div class="pager"><button id="prev" type="button">Previous</button><button id="next" type="button">Next</button><span id="page"></span></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <section>
+    <h2>How this was made</h2>
+    <div class="card">
+      <ul class="plain" id="how"></ul>
+    </div>
+    <h3 style="margin-top:20px">What this does not show</h3>
+    <ul class="plain note" id="limits"></ul>
+  </section>
+</footer>
+
+<div id="tip" role="tooltip"></div>
+
+<script>const REPORT = /*__REPORT__*/null;</script>
+<script>
+"use strict";
+const R = REPORT;
+const $ = (selector) => document.querySelector(selector);
+const MODEL = Object.fromEntries(R.models.map((m) => [m.id, m]));
+const ORDER = ["gzip", "bow", "nb", "centroid"];
+
+function el(tag, props = {}, ...kids) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else node.setAttribute(key, value);
+  }
+  for (const kid of kids.flat()) node.append(kid);
+  return node;
+}
+const pct = (x, digits = 1) => (x * 100).toFixed(digits) + "%";
+const pts = (x) => (x >= 0 ? "+" : "−") + Math.abs(x * 100).toFixed(1);
+const num = (x) => x.toLocaleString("en-US");
+const clip = (text, n) => (text.length <= n ? text : text.slice(0, n - 1) + "…");
+const fill = (node, ...kids) => { node.replaceChildren(...kids.flat()); return node; };
+
+/* ---- tooltip: shows on hover and on keyboard focus, never the only way to read a value ---- */
+const tip = $("#tip");
+function showTip(lines, x, y) {
+  tip.replaceChildren(el("strong", { text: lines[0] }), ...lines.slice(1).map((line) => el("span", { text: line })));
+  tip.style.display = "block";
+  const box = tip.getBoundingClientRect();
+  tip.style.left = Math.min(x + 14, window.innerWidth - box.width - 8) + "px";
+  tip.style.top = Math.min(y + 14, window.innerHeight - box.height - 8) + "px";
+}
+function withTip(node, lines) {
+  node.addEventListener("pointermove", (e) => showTip(lines(), e.clientX, e.clientY));
+  node.addEventListener("pointerleave", () => { tip.style.display = "none"; });
+  node.addEventListener("focus", () => {
+    const b = node.getBoundingClientRect();
+    showTip(lines(), b.left + b.width / 2, b.top + b.height / 2);
+  });
+  node.addEventListener("blur", () => { tip.style.display = "none"; });
+  return node;
+}
+
+/* ---- horizontal bar chart: one baseline, thin bars, optional interval, dashed reference ---- */
+function barChart(host, rows, { chance = null, label = "" } = {}) {
+  const grid = el("div", { class: "grid" }, el("div", { class: "head" }));
+  for (const r of rows) {
+    const top = Math.max(r.value, r.hi ?? 0);
+    const track = el("div", { class: "track", tabindex: "0", role: "img", "aria-label": r.tip.join(", ") },
+      el("div", { class: "bar" + (r.hl ? " hl" : ""), style: `width:${r.value * 100}%` }));
+    if (r.lo !== undefined) {
+      track.append(
+        el("div", { class: "whisker", style: `left:${r.lo * 100}%;width:${(r.hi - r.lo) * 100}%` }),
+        el("div", { class: "cap", style: `left:${r.lo * 100}%` }),
+        el("div", { class: "cap", style: `left:calc(${r.hi * 100}% - 1.5px)` }));
+    }
+    track.append(el("div", { class: "val", style: `left:${top * 100}%`, text: pct(r.value) }));
+    withTip(track, () => r.tip);
+    grid.append(el("div", { class: "rlabel" + (r.hl ? " hl" : ""), text: r.name }), track);
+  }
+  const ticks = el("div", { class: "ticks" }, [0, 25, 50, 75, 100].map((t) => el("span", { style: `left:${t}%`, text: t + "%" })));
+  grid.append(el("div"), ticks);
+  const chart = el("div", { class: "chart", role: "group", "aria-label": label }, grid);
+  if (chance !== null) {
+    chart.append(el("div", { class: "ref" },
+      el("i", { style: `left:${chance * 100}%` }),
+      el("b", { style: `left:${chance * 100}%`, text: `guessing ${pct(chance, 0)}` })));
+  }
+  fill(host, chart);
+}
+
+/* ---- sections ---- */
+function renderTiles() {
+  const gz = MODEL.gzip, best = R.models[0], s = R.scoring.gzip;
+  const tile = (label, value, hint, small) => el("div", { class: "tile" },
+    el("div", { class: "label", text: label }),
+    el("div", { class: "value" + (small ? " small" : ""), text: value }),
+    el("div", { class: "hint", text: hint }));
+  fill($("#tiles"),
+    tile("Test texts", num(R.meta.test), `${num(R.meta.train)} training texts, ${R.classes.length} classes`),
+    tile("gzip accuracy", pct(gz.accuracy), `95% interval ${pct(gz.ci[0])} to ${pct(gz.ci[1])}; guessing ${pct(R.meta.chance, 0)}`),
+    tile("Most accurate here", best.name, `${pct(best.accuracy)} accuracy`, true),
+    tile("What the tie rule adds", pts(s.any - s.nearest) + " points", "same gzip neighbours: paper's scoring vs nearest wins"));
+}
+
+function renderInput() {
+  const m = R.meta;
+  $("#input-lede").textContent =
+    `${m.dataset}: news snippets (title and description) in ${R.classes.length} classes, read from ${m.file}. ` +
+    `${num(m.train)} texts (${m.per_class} per class) are the training set and ${num(m.test)} others the test set, ` +
+    `drawn at random with seed ${m.seed}; no text is in both.`;
+  const rows = R.classes.map((c) => el("tr", {},
+    el("td", { text: c }),
+    el("td", { class: "num", text: num(R.counts.train[c] ?? 0) }),
+    el("td", { class: "num", text: num(R.counts.test[c] ?? 0) })));
+  fill($("#counts"), el("table", { class: "t" },
+    el("thead", {}, el("tr", {}, el("th", { text: "Class" }), el("th", { class: "num", text: "Training" }), el("th", { class: "num", text: "Test" }))),
+    el("tbody", {}, rows)));
+  const sample = R.items.slice(0, 8).map((it, i) => el("tr", {},
+    el("td", { class: "num", text: String(i + 1) }),
+    el("td", { class: "truth", text: it.true }),
+    el("td", { text: clip(it.text, 130) })));
+  fill($("#sample"), el("table", { class: "t" },
+    el("thead", {}, el("tr", {}, el("th", { class: "num", text: "#" }), el("th", { text: "True class" }), el("th", { text: "Text" }))),
+    el("tbody", {}, sample)));
+}
+
+function renderMethod() {
+  const w = R.example;
+  const quote = (text) => el("p", { class: "mono", style: "margin:0 0 4px", text: clip(text, 260) });
+  fill($("#worked"),
+    el("h3", { text: "Worked example: the first test text and its nearest training text" }),
+    el("p", { class: "note", text: "x, the test text" }), quote(w.x),
+    el("p", { class: "note", style: "margin-top:12px", text: "y, the nearest of " + num(R.meta.train) + " training texts" }), quote(w.y),
+    el("p", { class: "mono", style: "margin:14px 0 4px", text: `C(x) = ${w.cx}   C(y) = ${w.cy}   C(xy) = ${w.cxy}  bytes` }),
+    el("p", { class: "mono", style: "margin:0 0 12px", text:
+      `NCD = (C(xy) − min(C(x), C(y))) / max(C(x), C(y)) = (${w.cxy} − ${Math.min(w.cx, w.cy)}) / ${Math.max(w.cx, w.cy)} = ${w.ncd.toFixed(3)}` }),
+    el("p", { class: "note", text: "If y repeats strings that x already contains, gzip reuses them, so xy costs little more than the larger text alone and the distance is small. " +
+      "It matches shared character strings, not meaning. The test text takes the label of the training text with the smallest distance." }));
+}
+
+function renderResults() {
+  const gz = MODEL.gzip;
+  const rankOfGzip = R.models.findIndex((m) => m.id === "gzip") + 1;
+  $("#results-lede").textContent =
+    `On ${num(R.meta.test)} test texts, gzip labels ${pct(gz.accuracy)} correctly (rank ${rankOfGzip} of ${R.models.length}). ` +
+    `The other models see exactly the same training and test texts.`;
+  barChart($("#acc-chart"), R.models.map((m) => ({
+    name: m.name, value: m.accuracy, lo: m.ci[0], hi: m.ci[1], hl: m.id === "gzip",
+    tip: [pct(m.accuracy) + " accuracy", m.name, `95% interval ${pct(m.ci[0])} to ${pct(m.ci[1])}`, `n = ${num(R.meta.test)}`],
+  })), { chance: R.meta.chance, label: "Accuracy of each model with 95% intervals" });
+
+  const head = ["Model", "Accuracy", "95% interval", "Macro precision", "Macro recall", "Macro F1"];
+  const body = R.models.map((m) => {
+    const hl = m.id === "gzip" ? " hl" : "";
+    return el("tr", {},
+      el("td", { class: m.id === "gzip" ? "hl-name" : "", text: m.name }),
+      el("td", { class: "num" + hl, text: pct(m.accuracy) }),
+      el("td", { class: "num", text: `${pct(m.ci[0])} – ${pct(m.ci[1])}` }),
+      el("td", { class: "num", text: m.macro.precision.toFixed(3) }),
+      el("td", { class: "num", text: m.macro.recall.toFixed(3) }),
+      el("td", { class: "num", text: m.macro.f1.toFixed(3) }));
+  });
+  const about = R.models.map((m) => el("li", {}, el("strong", { text: m.name + ": " }), m.about));
+  fill($("#metrics"), el("table", { class: "t" },
+    el("thead", {}, el("tr", {}, head.map((h, i) => el("th", { class: i ? "num" : "", text: h })))),
+    el("tbody", {}, body)),
+    el("ul", { class: "plain note", style: "margin-top:12px" }, about));
+
+  const pairedRows = R.paired.filter((p) => p.id !== "gzip").map((p) => {
+    const [lo, hi] = p.ci;
+    const verdict = lo > 0 ? "▲ gzip is ahead" : hi < 0 ? "▼ gzip is behind" : "= no clear difference";
+    return el("tr", {},
+      el("td", { text: "gzip vs " + MODEL[p.id].name }),
+      el("td", { class: "num", text: pts(p.gap) + " points" }),
+      el("td", { class: "num", text: `${pts(lo)} to ${pts(hi)}` }),
+      el("td", { text: verdict }));
+  });
+  fill($("#paired"), el("table", { class: "t" },
+    el("thead", {}, el("tr", {}, el("th", { text: "Comparison" }), el("th", { class: "num", text: "Accuracy gap" }),
+      el("th", { class: "num", text: "95% interval" }), el("th", { text: "Reading" }))),
+    el("tbody", {}, pairedRows)));
+}
+
+function renderScoring() {
+  const g = R.scoring.gzip;
+  $("#scoring-lede").textContent =
+    `With k=${R.meta.k}, a text's two nearest neighbours often carry different labels (a tie): ${pct(g.ties, 0)} of the test texts here for gzip. ` +
+    `The same neighbours, scored three ways:`;
+  const rowsFor = (s, name) => [
+    ["Paper's rule: either label", s.any, "Paper's scoring: a tie counts as right if either tied label is the true one"],
+    ["Nearest decides", s.nearest, "The closest of the two neighbours gives the label"],
+    ["Coin flip on ties", s.random, "Pick one of the tied labels at random"],
+  ].map(([n, v, how]) => ({ name: n, value: v, hl: v === s.nearest, tip: [pct(v) + " accuracy", n, how, name] }));
+  barChart($("#tie-gzip"), rowsFor(g, "gzip + NCD"), { chance: R.meta.chance, label: "gzip accuracy under three tie rules" });
+  barChart($("#tie-bow"), rowsFor(R.scoring.bow, "Bag of words"), { chance: R.meta.chance, label: "Bag-of-words accuracy under three tie rules" });
+}
+
+function heatColour(t) {
+  const css = getComputedStyle(document.documentElement);
+  const parse = (hex) => { const v = hex.trim().replace("#", ""); return [0, 2, 4].map((i) => parseInt(v.slice(i, i + 2), 16)); };
+  const lo = parse(css.getPropertyValue("--heat-lo")), hi = parse(css.getPropertyValue("--heat-hi"));
+  const rgb = lo.map((c, i) => Math.round(c + (hi[i] - c) * t));
+  const lum = (c) => { const s = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2]; };
+  const contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const ink = contrast(rgb, [255, 255, 255]) >= contrast(rgb, [11, 11, 11]) ? "#ffffff" : "#0b0b0b";
+  return { background: `rgb(${rgb.join(",")})`, ink };
+}
+
+function drawClasses(id) {
+  const m = MODEL[id];
+  const rows = m.classes.map((c) => el("tr", {},
+    el("td", { text: c.label }),
+    el("td", { class: "num", text: c.precision.toFixed(3) }),
+    el("td", { class: "num", text: c.recall.toFixed(3) }),
+    el("td", { class: "num", text: c.f1.toFixed(3) }),
+    el("td", { class: "num", text: num(c.support) })));
+  rows.push(el("tr", {},
+    el("td", { class: "hl-name", text: "Macro average" }),
+    el("td", { class: "num", text: m.macro.precision.toFixed(3) }),
+    el("td", { class: "num", text: m.macro.recall.toFixed(3) }),
+    el("td", { class: "num", text: m.macro.f1.toFixed(3) }),
+    el("td", { class: "num", text: num(R.meta.test) })));
+  fill($("#perclass"), el("table", { class: "t" },
+    el("thead", {}, el("tr", {}, el("th", { text: "Class" }), ["Precision", "Recall", "F1", "Texts"].map((h) => el("th", { class: "num", text: h })))),
+    el("tbody", {}, rows)));
+
+  const head = el("tr", {}, el("th", {}), R.classes.map((c) => el("th", { text: c })));
+  const body = R.classes.map((truth, i) => {
+    const total = m.confusion[i].reduce((a, b) => a + b, 0) || 1;
+    const cells = m.confusion[i].map((count, j) => {
+      const { background, ink } = heatColour(count / total);
+      const lines = [`${count} of ${total} true ${truth} texts`, `labelled ${R.classes[j]} by ${m.name}`, pct(count / total, 0) + " of the row"];
+      const td = el("td", { tabindex: "0", "aria-label": lines.join(", "), style: `background:${background};color:${ink}`, text: String(count) });
+      return withTip(td, () => lines);
+    });
+    return el("tr", {}, el("th", { class: "rowhead", text: truth }), cells);
+  });
+  fill($("#heat"), el("table", { class: "heat" },
+    el("caption", { text: "Rows: true class. Columns: the model's label. Shade: share of the row." }),
+    el("thead", {}, head), el("tbody", {}, body)));
+}
+
+function renderClasses() {
+  const pick = $("#model-pick");
+  const current = pick.value || "gzip";
+  fill(pick, ORDER.map((id) => el("option", { value: id, text: MODEL[id].name })));
+  pick.value = current;
+  drawClasses(current);
+}
+
+/* ---- explorer ---- */
+const view = { page: 0, size: 25 };
+function matches(it) {
+  const show = $("#f-show").value, cls = $("#f-class").value, q = $("#f-q").value.trim().toLowerCase();
+  const ok = (id) => it.guess[id] === it.true;
+  const others = ["bow", "nb", "centroid"];
+  const tests = {
+    "all": true,
+    "gzip-wrong": !ok("gzip"),
+    "gzip-right": ok("gzip"),
+    "gzip-only-wrong": !ok("gzip") && others.some(ok),
+    "all-wrong": ORDER.every((id) => !ok(id)),
+    "ties": it.tie,
+  };
+  return tests[show] && (cls === "all" || it.true === cls) && (!q || it.text.toLowerCase().includes(q));
+}
+function verdictCell(it, id) {
+  const right = it.guess[id] === it.true;
+  return el("td", { "aria-label": `${it.guess[id]}, ${right ? "right" : "wrong"}` },
+    el("span", { class: right ? "ok" : "miss", text: right ? "✓ " : "✗ " }), it.guess[id]);
+}
+function detailRow(it) {
+  const items = it.near.map((n) => el("li", {},
+    el("span", { class: "d", text: n.d.toFixed(3) }), el("strong", { text: n.label }), "  " + clip(n.text, 150)));
+  return el("tr", { class: "detail" }, el("td", { colspan: "7" },
+    el("div", { text: it.text }),
+    el("p", { class: "note", style: "margin:10px 0 0",
+      text: `gzip's 3 nearest training texts (distance, label)${it.tie ? "; the top two disagree, so this is a tie" : ""}:` }),
+    el("ul", { class: "neigh" }, items)));
+}
+function renderItems() {
+  const hits = R.items.map((it, i) => ({ it, i })).filter(({ it }) => matches(it));
+  const pages = Math.max(1, Math.ceil(hits.length / view.size));
+  view.page = Math.min(view.page, pages - 1);
+  const slice = hits.slice(view.page * view.size, (view.page + 1) * view.size);
+  const rows = [];
+  for (const { it, i } of slice) {
+    const row = el("tr", { class: "item", tabindex: "0", "aria-expanded": "false" },
+      el("td", { class: "idx", text: String(i + 1) }),
+      el("td", { class: "txt", text: clip(it.text, 150) }),
+      el("td", { class: "truth", text: it.true }),
+      ORDER.map((id) => verdictCell(it, id)));
+    const toggle = () => {
+      const open = row.getAttribute("aria-expanded") === "true";
+      row.setAttribute("aria-expanded", String(!open));
+      if (open) row.nextElementSibling.remove();
+      else row.after(detailRow(it));
+    };
+    row.addEventListener("click", toggle);
+    row.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+    rows.push(row);
+  }
+  fill($("#items"), el("table", { class: "items" },
+    el("thead", {}, el("tr", {}, el("th", { text: "#" }), el("th", { text: "Text" }), el("th", { text: "True class" }),
+      ORDER.map((id) => el("th", { text: MODEL[id].name })))),
+    el("tbody", {}, rows)));
+  $("#f-count").textContent = `${num(hits.length)} of ${num(R.items.length)} texts`;
+  $("#page").textContent = `page ${view.page + 1} of ${pages}`;
+  $("#prev").disabled = view.page === 0;
+  $("#next").disabled = view.page >= pages - 1;
+}
+function initBrowse() {
+  fill($("#f-class"), el("option", { value: "all", text: "all" }), R.classes.map((c) => el("option", { value: c, text: c })));
+  for (const id of ["#f-show", "#f-class", "#f-q"]) {
+    $(id).addEventListener("input", () => { view.page = 0; renderItems(); });
+  }
+  $("#prev").addEventListener("click", () => { view.page -= 1; renderItems(); });
+  $("#next").addEventListener("click", () => { view.page += 1; renderItems(); });
+  renderItems();
+}
+
+function renderFooter() {
+  const m = R.meta;
+  fill($("#how"),
+    el("li", {}, "Command: ", el("code", { text: m.command })),
+    el("li", {}, "Data: ", el("code", { text: m.file }), ` (${num(m.rows)} rows), sha256 `, el("code", { text: m.sha256 })),
+    el("li", { text: `Split: ${m.per_class} training texts per class, ${num(m.test)} test texts, seed ${m.seed}. Same split for every model.` }),
+    el("li", { text: "Intervals: Wilson for each accuracy, paired bootstrap (2,000 resamples, seed 0) for the gaps between models." }));
+  fill($("#limits"),
+    el("li", { text: "One dataset, four classes, one random sample. Gaps smaller than the intervals above are noise; a different seed can move them." }),
+    el("li", { text: "This is not the paper's benchmark: no low-resource-language datasets, no full training sets." }),
+    el("li", { text: "Bag of words, Naive Bayes and TF-IDF centroid are plain standard-library implementations written for this report." }),
+    el("li", { text: "No pretrained transformer or large language model was run. They would be the natural next comparison." }));
+}
+
+function renderCharts() { renderResults(); renderScoring(); renderClasses(); }
+function setTheme(name) {
+  if (name === "auto") document.documentElement.removeAttribute("data-theme");
+  else document.documentElement.setAttribute("data-theme", name);
+  $("#theme").textContent = "Theme: " + name;
+  $("#theme").dataset.mode = name;
+  renderCharts();
+}
+
+renderTiles(); renderInput(); renderMethod(); renderFooter(); renderCharts(); initBrowse();
+$("#model-pick").addEventListener("change", (e) => drawClasses(e.target.value));
+$("#theme").addEventListener("click", () => {
+  const modes = ["auto", "light", "dark"];
+  setTheme(modes[(modes.indexOf($("#theme").dataset.mode || "auto") + 1) % modes.length]);
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", renderCharts);
+</script>
+</body>
+</html>

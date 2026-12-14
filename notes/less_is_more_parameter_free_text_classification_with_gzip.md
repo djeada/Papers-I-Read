@@ -10,6 +10,7 @@ Also published as "Low-Resource" Text Classification: A Parameter-Free Classific
 * Critique of the scoring: https://kenschutte.com/gzip-knn-paper/
 * Bag-of-words comparison: https://arxiv.org/abs/2307.15002
 * My reconstruction: [`code/gzip_knn_text_classification.py`](../code/gzip_knn_text_classification.py)
+* Minimal demo and HTML report: [`code/gzip_classify.py`](../code/gzip_classify.py) (the classifier in about 70 lines), [`code/report.py`](../code/report.py) (compares it with three other models); `code/fetch_ag_news.py` downloads the data
 
 ### Notes
 
